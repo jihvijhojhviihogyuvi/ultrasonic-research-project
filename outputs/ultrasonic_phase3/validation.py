@@ -4,6 +4,7 @@ import numpy as np
 import torch
 from threadpoolctl import threadpool_limits
 _blas_limit=threadpool_limits(limits=1)
+from frame_power import VERSION as POWER_MODEL, frame_power, piston_ceiling
 from dynamics import Surrogate,validate_surrogate,movement_protocol,advance_frame
 
 
@@ -70,7 +71,7 @@ class IncrementalController:
     def binned(self,command):
         predicted=self.command_base+np.einsum('j,jln->ln',self.z,self.command_modes)
         if np.max(np.abs(predicted-command))<1e-10:
-            return self.binned_base+np.einsum('j,jlmbc->lmbc',self.z,self.binned_modes)
+            return self.binned_base+np.einsum('j,jlmbc->lmc',self.z,self.binned_modes)
         return self.surrogate.binned(command)
 
     def command(self,z):
@@ -156,12 +157,15 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
     rows=[];zs=[];measurements=[];latencies=[];failure=None;completed_labels=set()
     maximum_error=0.;maximum_held=0.;maximum_peak=0.;minimum_stiffness=float("inf");maximum_power=0.
     transient_drive_energy=0.;maximum_transient_power_bound=0.;maximum_frame_power_bound=0.
-    power_weights=s.power_coeff.max(0).values.cpu().numpy()
+    weights=s.power_coeff.detach().cpu().numpy()
+    power_weights=weights.max(axis=0)  # legacy diagnostic only
+    ceiling=piston_ceiling(c,s.radii)
+    max_legacy_frame=0.
     wind=np.zeros(3) if wind is None else np.asarray(wind,float)
     # Compile the trajectory kernel before timing the active frame controller.
     warm=advance_frame(q.copy(),v.copy(),envelope.copy(),history.copy(),cursor,surrogate.binned(command),
         source.copy(),command,delay_steps,qhistory.copy(),qcursor,1,dt,0.,origin,surrogate.scale,surrogate.exp,
-        surrogate.omega,surrogate.ell,c.particle_radius,c.f0,c.f2,c.rho,c.sound_speed,c.mass,c.drag,c.viscosity,
+        surrogate.omega,surrogate.ell,c.particle_radius,c.f0,c.f2,c.rho,c0 if False else c.sound_speed,c.mass,c.drag,c.viscosity,
         c.settling_s,c.cycle_s,origin,origin,np.ones(m,bool),held_origin,wind,power_weights)
     controller.update(origin,np.zeros_like(origin))
     surrogate.stiffness(origin,surrogate.polynomial(response[:,None]*command))
@@ -188,22 +192,24 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
         # offline simulation oracles. The hardware command is already complete.
         oracle_latency=time.perf_counter()-frame_start
         latencies.append(online_latency)
+        # Capture the incoming filter state BEFORE advance_frame mutates it.
+        audit=frame_power(source,response[:,None]*command,surrogate.ell,weights,ceiling,
+                          c.cycle_s,c.settling_s,dt_frame,frame*dt_frame)
         result=advance_frame(q,v,envelope,history,cursor,binned,source,command,delay_steps,qhistory,qcursor,
             steps,dt,frame*dt_frame,origin,surrogate.scale,surrogate.exp,surrogate.omega,surrogate.ell,
             c.particle_radius,c.f0,c.f2,c.rho,c.sound_speed,c.mass,c.drag,c.viscosity,c.settling_s,c.cycle_s,
             previous_target,target,~moved,held_origin,wind,power_weights)
         q,v,envelope,history,cursor,source,qhistory,qcursor,error,held,peak,problem,drive_energy,bound=result
-        transient_drive_energy+=drive_energy
-        # An upper bound in the same isolated-piston resistance model: use the
-        # largest retained-band resistance per source. This conservatively
-        # handles frequency mixtures during frame-to-frame filter transients.
+        transient_drive_energy+=audit['upper_W']*dt_frame
+        max_legacy_frame=max(max_legacy_frame,drive_energy/dt_frame)
         maximum_transient_power_bound=max(maximum_transient_power_bound,bound)
-        maximum_frame_power_bound=max(maximum_frame_power_bound,drive_energy/dt_frame)
+        maximum_frame_power_bound=max(maximum_frame_power_bound,audit['upper_W'])
         maximum_error=max(maximum_error,error);maximum_held=max(maximum_held,held);maximum_peak=max(maximum_peak,peak)
         rows.append({"t_s":(frame+1)*dt_frame,"label":label,"stiffness_N_m":stiffness,
                      "position_error_m":error,"held_displacement_m":held,"power_W":power,
                      "controller_s":latencies[-1],"controller_and_oracle_s":oracle_latency,
-                     "transient_power_bound_W":bound,
+                     "transient_power_bound_W":bound,"power_gate":audit,
+                     "legacy_frame_bound_W":drive_energy/dt_frame,
                      "positions_m":q.tolist(),"targets_m":target.tolist()})
         zs.append(controller.z.copy());measurements.append(meas.copy());completed_labels.add(label)
         previous_target=target.copy()
@@ -211,7 +217,7 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
         if error>c.accuracy:failure="position_error_failure";break
         if held>c.accuracy:failure="held_particle_displacement_failure";break
         if peak>1+1e-6:failure="source_peak_failure";break
-        if drive_energy/dt_frame>c.power_W*(1+1e-6):failure="transient_average_power_bound_failure";break
+        if audit['upper_W']>c.power_W*(1+1e-6):failure="transient_average_power_bound_failure";break
     duration=len(rows)*dt_frame
     physical_pass=failure is None and duration>=60 and len(rows)==len(protocol)
     compute_pass=bool(latencies) and max(latencies)<=dt_frame
@@ -226,6 +232,7 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
             "maximum_steady_acoustic_power_W":maximum_power,
             "maximum_transient_power_bound_W":maximum_transient_power_bound,
             "maximum_frame_average_power_bound_W":maximum_frame_power_bound,
+            "legacy_maximum_frame_average_power_bound_W":max_legacy_frame,"power_gate_version":POWER_MODEL,
             "integrated_acoustic_energy_bound_J":transient_drive_energy,
             "controller_mean_s":float(np.mean(latencies)) if latencies else None,
             "controller_timing_scope":"camera processing, correction and emitted spectral command; offline stiffness/field oracles excluded",
