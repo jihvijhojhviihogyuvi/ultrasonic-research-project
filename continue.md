@@ -1,0 +1,24 @@
+# Continue the ultrasonic research
+
+Start here if the last session or its working directory is gone. There are two distinct records: this repository contains the phase studies and their source history; the [experiment workbook](https://docs.google.com/spreadsheets/d/1W3j11RsgcngU-6YTRmV36HtwOCjyDPoxUDVc-sLOIWQ/edit) tracks the revised hypotheses and links their separate run bundles. Workbook access is required; this link does not grant it.
+
+## Recover the last checkpoint
+
+1. Read [README.md](README.md), then check `git status -sb`, `git branch -vv` and `git log -3 --oneline`. The repair branch is `fix/reproducibility`; do not assume it has been merged. Record the full commit you actually run. The historical Phase 4 report is not a substitute for its external replay package.
+2. In the workbook, open **Guide**, **Experiments v2** and **V2 decisions**. Look up experiments by original ID in column A, not by a remembered row number. Inspect formulas before writing. At this handoff: 100 revised IDs, six paired outcomes, two meeting their endpoint and required checks. Use the live tally if it has changed.
+3. The last completed study was [#25: refresh timing](https://docs.google.com/spreadsheets/d/1W3j11RsgcngU-6YTRmV36HtwOCjyDPoxUDVc-sLOIWQ/edit#gid=155811830). Across six fresh movements, periodic vs triggered worst error was 0.21165 vs 0.20813 mm: 1.66% lower, below 5%, and still above 0.10 mm. Both made 28 rebuilds and missed no emulated deadlines. Keep periodic refresh as the baseline. #40 improved worst error by 10.26% but failed absolute limits; #51/#52 also failed moving-path checks. #2/#3 were parked tests, not extra independent movers.
+4. Use columns P/Q of the completed experiment row for the report and code/data archive. Extract into a new directory, read its README/PROTOCOL and verify `SHA256SUMS` before running its reproduction command. An expired link, missing source hash, or absent checkpoint is a missing artifact, not a passing result. Request or recover the exact bytes; never substitute a nearby revision without labeling a new run.
+
+## Run and record the next study
+
+- Choose an unscored ID with the project owner. Copy its intervention, comparator, primary endpoint, direction and rejection rules (columns E–I) into a run protocol before examining test outcomes. Freeze seeds, command budget, geometry, power model, time-step and compute environment. Keep new blind moves separate from training and previously inspected commands.
+- Use a separate output directory or clean worktree. Preserve historical `case.json` files, raw trajectories and source hashes. Save a manifest with commit, environment, parameters, units, seeds and completed case IDs; resume only verified matching cases. Save failures and partial runs. Never total improvements from different baselines.
+- Score both arms on the same motions. Report worst moving error, held drift (N/A when all move), return error, minimum sampled coupled stiffness, power, emitter peak, contacts and actual timing. For timing claims include rebuild cost and missed updates; host software timing is not camera-to-board timing. State what was not measured.
+- In **Experiments v2**, enter control/treatment in J/K in the registered units. Record the required checks in M, scope and failures in O, and evidence links in P/Q. Leave computed L (relative gain) and N (decision) intact. Do not enter zero for an unknown measurement. Verify the computed verdict and tally after writing. Put per-case data and timings in a dedicated evidence tab, linked from **V2 decisions**.
+- A percentage win cannot override a failed absolute gate. The standard motion checks include ≤0.10 mm moving error and held drift and ≥17.441031 µN/m minimum cycle-mean stiffness. Use the run's registered ceiling and power model; do not silently rescore historical experiments under a new model. No independent-mover or board claim without the full motion, retention and hardware evidence specified in **Guide**.
+
+## Resume code repairs
+
+Use the Phase 3 runtime and test instructions in the branch README. Verify actual files and hashes before declaring an audit item closed. For controller edits, exercise both cached and fallback paths: `polynomial()` returns `[sideband, bead, coefficient]`; `binned()` returns `[sideband, bead, delay_bin, coefficient]`. A held or small uncapped command must retain every bin. Test unequal axis lengths and bin-dependent values, not just a scalar norm. Motion runs made with a broken controller are not validation evidence; repeat affected runs under a new tag rather than changing their historical records.
+
+At the end of a session, leave the branch/commit, exact test commands and outcomes, completed run IDs, evidence locations, blockers, and the next unchecked step. Keep credentials, personal filesystem paths and private logs out of the repo.
