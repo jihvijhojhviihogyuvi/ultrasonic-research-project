@@ -239,8 +239,8 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
             "controller_max_s":max(latencies) if latencies else None,
             "control_rank":controller.rank,"control_singular_ratio":controller.singular_ratio,
             "surrogate":check,"validation_runtime_s":time.perf_counter()-start,
-            "noise_m":noise_m,"camera_delay_s":delay_s,"time_step_s":dt,"delay_bins":bins,
-            "tests_completed_labels":sorted(completed_labels),
+            "noise_m":noise_m,"camera_delay_s":delay_s,"wind_m_s":wind.tolist(),
+            "time_step_s":dt,"delay_bins":bins,"tests_completed_labels":sorted(completed_labels),
             "model_note":"validated pressure polynomial; Born scattering; retarded source-center envelope bins; narrowband feedback transients"}
     raw={"frames":rows,"z":np.array(zs),"measurements_m":np.array(measurements),
          "controller_basis":controller.basis,"raw_base":controller.raw,
