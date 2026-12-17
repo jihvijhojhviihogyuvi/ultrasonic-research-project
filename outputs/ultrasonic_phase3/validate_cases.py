@@ -1,43 +1,78 @@
-"""Run full signed trajectories on saved designs, retaining partial failures."""
-import argparse,time
+"""Validate saved designs; an absent stationary certificate is not a pass."""
+import argparse
+import json
+import math
+from numbers import Real
 from pathlib import Path
-import numpy as np
-from experiments import ROOT,load_design,write
-from validation import strict_validate
+
+ROOT = Path(__file__).resolve().parent
+
+
+def stationary_precheck(meta):
+    """Return an explicit refusal record, or None if eligible for trajectories."""
+    if meta.get('status') == 'primary_screen_rejection':
+        return {'status': 'not_applicable', 'reason': 'primary screen rejected; no stationary certificate'}
+    accuracy = (meta.get('config') or {}).get('accuracy')
+    eq, rho = meta.get('equilibrium_error_mm'), meta.get('floquet_radius')
+    vals = {'accuracy': accuracy, 'equilibrium_error_mm': eq, 'floquet_radius': rho}
+    invalid = [k for k, v in vals.items() if isinstance(v, bool) or not isinstance(v, Real)
+               or not math.isfinite(v) or v < 0]
+    if accuracy == 0 and 'accuracy' not in invalid:
+        invalid.append('accuracy')
+    if invalid:
+        return {'status': 'precheck_unavailable', 'invalid_or_missing_fields': invalid}
+    if eq > 1000 * accuracy:
+        return {'status': 'initial_position_precheck_failure', 'equilibrium_error_mm': eq}
+    if rho >= 1:
+        return {'status': 'periodic_instability_precheck_failure', 'floquet_radius': rho}
+    if meta.get('equilibrium_converged') is not True:
+        return {'status': 'precheck_unavailable', 'reason': 'no converged equilibrium'}
+    k = meta.get('weakest_coupled_stiffness_N_m')
+    floor = meta['config'].get('stiffness_required')
+    if any(isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v) for v in (k, floor)) or floor <= 0:
+        return {'status': 'precheck_unavailable', 'reason': 'invalid coupled stiffness or floor'}
+    if k < floor:
+        return {'status': 'initial_stiffness_precheck_failure', 'weakest_coupled_stiffness_N_m': k}
+    return None
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('cases',nargs='+')
-    p.add_argument('--samples',type=int,default=64);p.add_argument('--bins',type=int,default=8)
-    p.add_argument('--degree',type=int,default=8);p.add_argument('--tag',default='final')
-    p.add_argument('--noise',type=float,default=1e-5);p.add_argument('--wind',type=float,default=0.)
-    p.add_argument('--harmonics',type=int)
-    a=p.parse_args()
-    for name in a.cases:
-        folder=ROOT/'results'/'experiments'/name;out=ROOT/'results'/'motion'/f'{name}_{a.tag}'
-        out.mkdir(parents=True,exist_ok=True);print('VALIDATING',name,flush=True)
+    import numpy as np
+    from experiments import load_design, write
+    from validation import strict_validate
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('cases', nargs='+'); p.add_argument('--samples', type=int, default=64)
+    p.add_argument('--bins', type=int, default=8); p.add_argument('--degree', type=int, default=8)
+    p.add_argument('--tag', default='final'); p.add_argument('--noise', type=float, default=1e-5)
+    p.add_argument('--wind', type=float, default=0.); p.add_argument('--harmonics', type=int)
+    args = p.parse_args()
+    for name in args.cases:
+        folder = ROOT / 'results' / 'experiments' / name
+        out = ROOT / 'results' / 'motion' / f'{name}_{args.tag}'
+        out.mkdir(parents=True, exist_ok=True)
         try:
-            changes=None if a.harmonics is None else {'harmonics':a.harmonics}
-            d,meta=load_design(folder,changes);q=np.load(folder/'design.npz')['equilibrium']
-            if meta.get('equilibrium_error_mm',0)>d.system.c.accuracy*1000:
-                write(out/'result.json',{'case':name,'status':'initial_position_precheck_failure','independent_particles':0,
-                    'equilibrium_error_mm':meta['equilibrium_error_mm'],'motion_contract_pass':False})
+            meta = json.loads((folder / 'case.json').read_text(encoding='utf-8'))
+            stop = stationary_precheck(meta)
+            if stop is not None:
+                count = None if stop['status'] in ('not_applicable', 'precheck_unavailable') else 0
+                write(out / 'result.json', dict(case=name, independent_particles=count, motion_contract_pass=False, **stop))
+                print(name, stop['status'], flush=True)
                 continue
-            if meta.get('floquet_radius',0)>=1:
-                write(out/'result.json',{'case':name,'status':'periodic_instability_precheck_failure','independent_particles':0,
-                    'floquet_radius':meta['floquet_radius'],'motion_contract_pass':False})
-                continue
-            result,raw=strict_validate(d,q,degree=a.degree,time_samples=a.samples,bins=a.bins,
-                                      noise_m=a.noise,wind=np.array([a.wind,0.,0.]))
-            write(out/'result.json',dict(case=name,harmonics_used=d.system.c.harmonics,**result))
-            write(out/'frames.json',raw.pop('frames',[]))
-            np.savez_compressed(out/'raw.npz',**raw)
-            print(name,result['status'],'duration',result.get('duration_s'),'error',result.get('maximum_position_error_mm'),flush=True)
-        except Exception as e:
+            changes = None if args.harmonics is None else {'harmonics': args.harmonics}
+            design, _ = load_design(folder, changes)
+            with np.load(folder / 'design.npz', allow_pickle=False) as z:
+                q = z['equilibrium']
+            result, raw = strict_validate(design, q, degree=args.degree, time_samples=args.samples,
+                                          bins=args.bins, noise_m=args.noise, wind=np.array([args.wind, 0., 0.]))
+            write(out / 'result.json', dict(case=name, harmonics_used=design.system.c.harmonics, **result))
+            write(out / 'frames.json', raw.pop('frames', [])); np.savez_compressed(out / 'raw.npz', **raw)
+            print(name, result['status'], flush=True)
+        except Exception as exc:
             import traceback
-            write(out/'result.json',{'case':name,'status':'execution_error','exception':str(e),'traceback':traceback.format_exc()})
-            traceback.print_exc()
-    print('MOTION_VALIDATIONS_EXECUTED',flush=True)
+            write(out / 'result.json', {'case': name, 'status': 'execution_error', 'exception': str(exc),
+                                        'traceback': traceback.format_exc()})
+            raise
 
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    main()
