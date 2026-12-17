@@ -1,0 +1,5 @@
+# Historical source availability
+
+`hashes.json` indexes the union of `(filename, full SHA-256)` recorded by the published Phase 3 experiment cases. A filename points to exact bytes in this directory; `null` means the bytes were not recovered. Null does **not** mean the current implementation is interchangeable. The two `experiments` variants and `reproduce.4ccb15b6.py` were reconstructed and verified against their full recorded digests. The other indexed files were located by hashing shipped sources. The published `case.json` records and their hashes are unchanged.
+
+Run `python historical_sources.py` from the Phase 3 directory to verify the index without installing the simulation stack. It exits nonzero for missing variants, missing records or digest mismatches. `audit_package.py` runs the same check before reporting a new pass. The checked-in `results/package_audit.json` is an old execution record, not an attestation that every historical source file was supplied. Recover unarchived source bytes from the original execution directories and verify them against the full digests before filling null entries.

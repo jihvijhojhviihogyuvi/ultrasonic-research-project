@@ -3,6 +3,7 @@ import ast,hashlib,json,math,re
 from pathlib import Path
 import numpy as np
 from experiments import ROOT,write,plan
+from historical_sources import verify
 
 
 def require(condition,message):
@@ -10,6 +11,10 @@ def require(condition,message):
 
 
 def main():
+    missing = verify(ROOT)
+    if missing:
+        raise RuntimeError("Historical source archive incomplete; no new audit pass: " +
+                           ", ".join(f"{n}:{h}" for n, h in missing))
     records=[]
     def passed(name):records.append(name)
     for path in ROOT.glob('*.py'):ast.parse(path.read_text(encoding='utf-8'),filename=path.name)
@@ -77,8 +82,8 @@ def main():
     for row in motion:
         if row.get('status')!='strict_pass':continue
         require(row['motion_contract_pass'] and row['duration_s']>=60,'strict retention missing')
-        require(row['maximum_position_error_mm']<=.1 and row['maximum_held_displacement_mm']<=.1,'strict accuracy missing')
-        require(row['minimum_moving_stiffness_N_m']>=1.7441030632668644e-5,'strict stiffness missing')
+        require(max(row['maximum_position_error_mm'],row['maximum_held_displacement_mm'])<=1000*byid[row['case']]['config']['accuracy'],'strict accuracy missing')
+        require(row['minimum_moving_stiffness_N_m']>=byid[row['case']]['config']['stiffness_required'],'strict stiffness missing')
         require(row['frames_completed']==row['frames_required'],'signed protocol incomplete')
         require(row['controller_max_s']<=.05,'strict controller deadline missing')
         labels=set(row['tests_completed_labels']);m=byid[row['case']]['particles']
