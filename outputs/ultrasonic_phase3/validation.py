@@ -71,7 +71,7 @@ class IncrementalController:
     def binned(self,command):
         predicted=self.command_base+np.einsum('j,jln->ln',self.z,self.command_modes)
         if np.max(np.abs(predicted-command))<1e-10:
-            return self.binned_base+np.einsum('j,jlmbc->lmc',self.z,self.binned_modes)
+            return self.binned_base+np.einsum('j,jlmbc->lmbc',self.z,self.binned_modes)
         return self.surrogate.binned(command)
 
     def command(self,z):
@@ -165,7 +165,7 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
     # Compile the trajectory kernel before timing the active frame controller.
     warm=advance_frame(q.copy(),v.copy(),envelope.copy(),history.copy(),cursor,surrogate.binned(command),
         source.copy(),command,delay_steps,qhistory.copy(),qcursor,1,dt,0.,origin,surrogate.scale,surrogate.exp,
-        surrogate.omega,surrogate.ell,c.particle_radius,c.f0,c.f2,c.rho,c0 if False else c.sound_speed,c.mass,c.drag,c.viscosity,
+        surrogate.omega,surrogate.ell,c.particle_radius,c.f0,c.f2,c.rho,c.sound_speed,c.mass,c.drag,c.viscosity,
         c.settling_s,c.cycle_s,origin,origin,np.ones(m,bool),held_origin,wind,power_weights)
     controller.update(origin,np.zeros_like(origin))
     surrogate.stiffness(origin,surrogate.polynomial(response[:,None]*command))
@@ -239,8 +239,8 @@ def strict_validate(design,initial_q,out_prefix=None,seconds=60,frame_hz=20,degr
             "controller_max_s":max(latencies) if latencies else None,
             "control_rank":controller.rank,"control_singular_ratio":controller.singular_ratio,
             "surrogate":check,"validation_runtime_s":time.perf_counter()-start,
-            "noise_m":noise_m,"camera_delay_s":delay_s,"wind_m_s":wind.tolist(),
-            "time_step_s":dt,"delay_bins":bins,"tests_completed_labels":sorted(completed_labels),
+            "noise_m":noise_m,"camera_delay_s":delay_s,"time_step_s":dt,"delay_bins":bins,
+            "tests_completed_labels":sorted(completed_labels),
             "model_note":"validated pressure polynomial; Born scattering; retarded source-center envelope bins; narrowband feedback transients"}
     raw={"frames":rows,"z":np.array(zs),"measurements_m":np.array(measurements),
          "controller_basis":controller.basis,"raw_base":controller.raw,
